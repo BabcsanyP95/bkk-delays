@@ -34,26 +34,38 @@ def fetch_trip_delays(
     feed_ts = int(feed.header.timestamp or 0)
 
     delays: list[TripDelay] = []
+    matched = 0
+    unmatched = 0
+    no_delay = 0
+
     for entity in feed.entity:
         if not entity.HasField("trip_update"):
             continue
         tu = entity.trip_update
         trip_id = tu.trip.trip_id
         route_id = tu.trip.route_id or trip_to_route.get(trip_id)
+
         if not route_id:
+            unmatched += 1
             continue
+        matched += 1
 
         last_delay = None
         for stu in tu.stop_time_update:
-            if stu.HasField("arrival") and stu.arrival.HasField("delay"):
+            if stu.HasField("arrival") and stu.arrival.delay != 0:
+                last_delay = stu.arrival.delay
+            elif stu.HasField("departure") and stu.departure.delay != 0:
+                last_delay = stu.departure.delay
+            elif stu.HasField("arrival") and stu.arrival.HasField("delay"):
                 last_delay = stu.arrival.delay
             elif stu.HasField("departure") and stu.departure.HasField("delay"):
                 last_delay = stu.departure.delay
 
-        if last_delay is not None:
-            delays.append(TripDelay(trip_id=trip_id, route_id=route_id, delay_sec=int(last_delay)))
-    trip_updates = sum(1 for e in feed.entity if e.HasField("trip_update"))
-    print(f"DEBUG entities={len(feed.entity)} | trip_updates={trip_updates}")
+        if last_delay is None:
+            no_delay += 1
+            continue
+
+        delays.append(TripDelay(trip_id=trip_id, route_id=route_id, delay_sec=int(last_delay)))
 
     return feed_ts, delays
 
