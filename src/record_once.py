@@ -2,7 +2,7 @@ import os
 import time
 from pathlib import Path
 
-from src.check_rt import ZIP_PATH, fetch_trip_delays, load_env_file, load_trip_to_route
+from src.config import ZIP_PATH, fetch_trip_delays, load_env_file, load_trip_to_route
 from src.db import connect_db, insert_snapshots
 
 DB_PATH = Path("data/tracker.sqlite")

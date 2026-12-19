@@ -1,7 +1,8 @@
 import sqlite3
 from pathlib import Path
 
-from src.check_rt import ZIP_PATH, load_trip_to_route
+from src.config import DEFAULT_ZIP_PATH
+from rt_client import load_trip_to_route
 
 DB_PATH = Path("data/tracker.sqlite")
 
@@ -10,7 +11,7 @@ def main() -> None:
     if not DB_PATH.exists():
         raise SystemExit("Még nincs data/tracker.sqlite — futtasd előbb a record_once-t.")
 
-    _, routes = load_trip_to_route(ZIP_PATH)
+    _, routes = load_trip_to_route(DEFAULT_ZIP_PATH)
 
     conn = sqlite3.connect(DB_PATH)
     try:
