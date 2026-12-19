@@ -1,0 +1,81 @@
+import csv
+import io
+import zipfile
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+BUDAPEST_TZ = ZoneInfo("Europe/Budapest")
+
+
+@dataclass(frozen=True)
+class PlannedStopTime:
+    arrival_hms: str | None
+    departure_hms: str | None
+
+
+def gtfs_time_to_epoch(start_date: str, hms: str) -> int:
+    hours, minutes, seconds = map(int, hms.strip().split(":"))
+    midnight = datetime.strptime(start_date.strip(), "%Y%m%d").replace(tzinfo=BUDAPEST_TZ)
+    planned_dt = midnight + timedelta(hours=hours, minutes=minutes, seconds=seconds)
+    return int(planned_dt.timestamp())
+
+
+def load_planned_stop_times(
+    zip_path: Path,
+    needed_trip_ids: set[str],
+) -> tuple[dict[tuple[str, int], PlannedStopTime], dict[tuple[str, str], PlannedStopTime]]:
+    by_seq: dict[tuple[str, int], PlannedStopTime] = {}
+    by_stop: dict[tuple[str, str], PlannedStopTime] = {}
+
+    if not needed_trip_ids:
+        return by_seq, by_stop
+
+    with zipfile.ZipFile(zip_path) as zf:
+        with zf.open("stop_times.txt") as raw:
+            reader = csv.DictReader(io.TextIOWrapper(raw, encoding="utf-8-sig", newline=""))
+            for row in reader:
+                trip_id = row.get("trip_id", "")
+                if trip_id not in needed_trip_ids:
+                    continue
+
+                arr_hms = row.get("arrival_time") or None
+                dep_hms = row.get("departure_time") or None
+                entry = PlannedStopTime(arrival_hms=arr_hms, departure_hms=dep_hms)
+
+                seq_raw = row.get("stop_sequence", "")
+                if seq_raw.isdigit():
+                    by_seq[(trip_id, int(seq_raw))] = entry
+
+                stop_id = row.get("stop_id", "")
+                if stop_id:
+                    by_stop[(trip_id, stop_id)] = entry
+
+    return by_seq, by_stop
+
+
+def compute_stop_delay_sec(
+    start_date: str,
+    stop_sequence: int,
+    stop_id: str,
+    arrival_time: int | None,
+    departure_time: int | None,
+    by_seq: dict[tuple[str, int], PlannedStopTime],
+    by_stop: dict[tuple[str, str], PlannedStopTime],
+    trip_id: str,
+) -> int | None:
+    if not start_date:
+        return None
+
+    planned = by_seq.get((trip_id, stop_sequence))
+    if planned is None and stop_id:
+        planned = by_stop.get((trip_id, stop_id))
+    if planned is None:
+        return None
+
+    if departure_time and planned.departure_hms:
+        return int(departure_time) - gtfs_time_to_epoch(start_date, planned.departure_hms)
+    if arrival_time and planned.arrival_hms:
+        return int(arrival_time) - gtfs_time_to_epoch(start_date, planned.arrival_hms)
+    return None
