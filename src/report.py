@@ -2,7 +2,7 @@ import sqlite3
 from pathlib import Path
 
 from src.config import DEFAULT_ZIP_PATH
-from rt_client import load_trip_to_route
+from src.rt_client import load_trip_to_route
 
 DB_PATH = Path("data/tracker.sqlite")
 
