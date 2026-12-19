@@ -1,0 +1,85 @@
+# BKK Delays Tracker
+
+Python alapú valós idejű budapesti tömegközlekedési késéskövető, amely a BKK GTFS-RT `TripUpdates.pb` feedjét a statikus GTFS menetrendi archívummal (`routes.txt`, `trips.txt`, `stop_times.txt`) illeszti össze, és pillanatképeket ment egy helyi SQLite adatbázisba.
+
+## Működés röviden
+
+A BKK `TripUpdates.pb` feedjében a `delay` mező jellemzően nincs kitöltve, helyette becsült/valós Unix epoch időbélyegek (`arrival.time`, `departure.time`) érkeznek. A program ezért:
+
+1. Betölti a statikus GTFS `routes.txt` és `trips.txt` leképezéseket.
+2. Az aktuális feedben szereplő (nem `CANCELED`) járatokra szűrve kigyűjti a tervezett időket a `stop_times.txt`-ből (`Europe/Budapest` időzónával, a `24:00:00+` éjfél utáni órák kezelésével).
+3. Kiszámolja a késést másodpercben (`actual_epoch - planned_epoch`), illetve ha a feed mégis tartalmaz `delay` mezőt, azt használja.
+4. Idempotensen elmenti a pillanatképeket az SQLite `delay_snapshots` táblájába.
+
+## Projektstruktúra
+
+- `src/config.py` — `.env` betöltés, `BKK_API_KEY` validálás, alapértelmezett elérési utak (`data/budapest_gtfs.zip`, `data/tracker.sqlite`).
+- `src/rt_client.py` — GTFS-RT lekérés, protobuf feldolgozás és `TripDelay` modell.
+- `src/schedule_join.py` — szűrt `stop_times.txt` betöltés ZIP-ből és késésszámítás.
+- `src/db.py` — SQLite kapcsolat és idempotens snapshot-beszúrás (`delay_snapshots`).
+- `src/ingest.py` — fő CLI belépési pont (`--dry-run`, alap mentés, `--print`).
+- `src/report.py` — read-only SQLite riport a legfrissebb pillanatképről.
+- `.env.example` — példa a környezeti változókhoz (API kulcs nélkül).
+- `data/` *(nincs commitolva)* — helyi statikus GTFS archívum (`budapest_gtfs.zip`) és a generált SQLite adatbázis (`tracker.sqlite`).
+
+## Előfeltételek és telepítés
+
+### 1. Virtuális környezet létrehozása és aktiválása
+
+    python -m venv .venv
+    # Windows:
+    .venv\Scripts\activate
+    # Linux / macOS:
+    source .venv/bin/activate
+
+### 2. Függőségek telepítése
+
+    pip install requests gtfs-realtime-bindings tzdata
+
+*(A `tzdata` csomag Windows alatt szükséges a `ZoneInfo("Europe/Budapest")` működéséhez.)*
+
+### 3. Környezeti változók (`.env`) beállítása
+
+Másold le a `.env.example` fájlt `.env` néven, és írd bele a saját BKK OpenData API kulcsodat:
+
+    # Windows (CMD):
+    copy .env.example .env
+    # Linux / macOS:
+    cp .env.example .env
+
+A `.env` tartalma:
+
+    BKK_API_KEY=a_te_bkk_api_kulcsod
+
+*(A `.env` fájl biztonsági okokból nincs commitolva — csak a `.env.example` szerepel a repóban.)*
+
+### 4. Statikus GTFS menetrend (nincs commitolva)
+
+A méret és az időszakos frissülések miatt a statikus GTFS fájl és a helyi adatbázis nincs része a repositorynak (`.gitignore`). Töltsd le a BKK OpenData portálról a legfrissebb statikus GTFS csomagot, és helyezd el ezen az útvonalon:
+
+    data/budapest_gtfs.zip
+
+A `data/tracker.sqlite` fájlt az első mentéskor automatikusan létrehozza a program.
+
+## Használat
+
+    # Próbafuttatás SQLite-írás nélkül (csak lekér és kiírja a top 10 késő útvonalat)
+    python -m src.ingest --dry-run
+
+    # Pillanatkép mentése az SQLite adatbázisba
+    python -m src.ingest
+
+    # Pillanatkép mentése + a top 10 leginkább késő útvonal kiírása ugyanabból a lekérésből
+    python -m src.ingest --print
+
+    # Összesítő riport az SQLite adatbázisból (API-hívás nélkül)
+    python -m src.report
+
+## Megjegyzések
+
+- A `CANCELED` járatokban nincs `stop_time_update`, ezért ezek kimaradnak a késés-ranglistából.
+- Az `ADDED` (extra) járatok jellemzően nem szerepelnek a statikus `stop_times.txt`-ben, ezért azokhoz nem számolható tervezett menetrendi idő.
+
+## Adatforrás és licenc
+
+A valós idejű és statikus menetrendi adatok forrása a **BKK OpenData** (Budapesti Közlekedési Központ), **Creative Commons Attribution 4.0 International (CC BY 4.0)** licenc alatt. A származtatott adatok, riportok vagy publikált elemzések esetén a forrás megjelölése kötelező.
