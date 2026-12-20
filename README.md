@@ -17,9 +17,13 @@ A BKK `TripUpdates.pb` feedjében a `delay` mező jellemzően nincs kitöltve, h
 - `src/rt_client.py` — GTFS-RT lekérés, protobuf feldolgozás és `TripDelay` modell.
 - `src/schedule_join.py` — szűrt `stop_times.txt` betöltés ZIP-ből és késésszámítás.
 - `src/db.py` — SQLite kapcsolat és idempotens snapshot-beszúrás (`delay_snapshots`).
-- `src/ingest.py` — fő CLI belépési pont (`--dry-run`, alap mentés, `--print`).
+- `src/progress.py` — lépésenkénti haladás- és időmérő naplózó (`StepLogger`, `stderr`).
+- `src/ingest.py` — egyszeri snapshot CLI belépési pont (`--dry-run`, alap mentés, `--print`, `--quiet`).
+- `src/poll.py` — folyamatos lekérdező ciklus (`--interval`, `--max-runs`, `--backoff`, `--quiet`, `feed_ts` deduplikációval).
 - `src/report.py` — read-only SQLite riport a legfrissebb pillanatképről.
+- `src/scripts/inspect_gtfs.py` — kézi diagnosztikai/ellenőrző segédscript a statikus GTFS archívumhoz.
 - `.env.example` — példa a környezeti változókhoz (API kulcs nélkül).
+- `requirements.txt` — Python függőségek listája.
 - `data/` *(nincs commitolva)* — helyi statikus GTFS archívum (`budapest_gtfs.zip`) és a generált SQLite adatbázis (`tracker.sqlite`).
 
 ## Előfeltételek és telepítés
@@ -34,7 +38,7 @@ A BKK `TripUpdates.pb` feedjében a `delay` mező jellemzően nincs kitöltve, h
 
 ### 2. Függőségek telepítése
 
-    pip install requests gtfs-realtime-bindings tzdata
+    pip install -r requirements.txt
 
 *(A `tzdata` csomag Windows alatt szükséges a `ZoneInfo("Europe/Budapest")` működéséhez.)*
 
@@ -72,6 +76,15 @@ A `data/tracker.sqlite` fájlt az első mentéskor automatikusan létrehozza a p
     # Pillanatkép mentése + a top 10 leginkább késő útvonal kiírása ugyanabból a lekérésből
     python -m src.ingest --print
 
+    # Csendes mód (lépésnapló nélkül)
+    python -m src.ingest --quiet
+
+    # Folyamatos gyűjtés egyetlen folyamatban (60 mp-es célidőköz, Ctrl+C-vel állítható le)
+    python -m src.poll --interval 60
+
+    # Korlátozott számú polling kör (pl. teszteléshez)
+    python -m src.poll --interval 15 --max-runs 3 --backoff 15
+
     # Összesítő riport az SQLite adatbázisból (API-hívás nélkül)
     python -m src.report
 
@@ -79,6 +92,7 @@ A `data/tracker.sqlite` fájlt az első mentéskor automatikusan létrehozza a p
 
 - A `CANCELED` járatokban nincs `stop_time_update`, ezért ezek kimaradnak a késés-ranglistából.
 - Az `ADDED` (extra) járatok jellemzően nem szerepelnek a statikus `stop_times.txt`-ben, ezért azokhoz nem számolható tervezett menetrendi idő.
+- A `poll.py` egyetlen folyamatban tartja nyitva a SQLite-kapcsolatot és a betöltött `trips`/`routes` leképezéseket, így a Python/`requests`/`protobuf` indulási késleltetés (és a `feed_ts` duplikációszűrés) csak egyszer terheli a futást.
 
 ## Adatforrás és licenc
 
