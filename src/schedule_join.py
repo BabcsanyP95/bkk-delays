@@ -29,14 +29,14 @@ def load_planned_stop_times(
     by_seq: dict[tuple[str, int], PlannedStopTime] = {}
     by_stop: dict[tuple[str, str], PlannedStopTime] = {}
 
-    if not needed_trip_ids:
+    if not needed_trip_ids or not zip_path.exists():
         return by_seq, by_stop
 
     with zipfile.ZipFile(zip_path) as zf:
         with zf.open("stop_times.txt") as raw:
             reader = csv.DictReader(io.TextIOWrapper(raw, encoding="utf-8-sig", newline=""))
             for row in reader:
-                trip_id = row.get("trip_id", "")
+                trip_id = (row.get("trip_id") or "").strip()
                 if trip_id not in needed_trip_ids:
                     continue
 
@@ -44,11 +44,11 @@ def load_planned_stop_times(
                 dep_hms = row.get("departure_time") or None
                 entry = PlannedStopTime(arrival_hms=arr_hms, departure_hms=dep_hms)
 
-                seq_raw = row.get("stop_sequence", "")
+                seq_raw = (row.get("stop_sequence") or "").strip()
                 if seq_raw.isdigit():
                     by_seq[(trip_id, int(seq_raw))] = entry
 
-                stop_id = row.get("stop_id", "")
+                stop_id = (row.get("stop_id") or "").strip()
                 if stop_id:
                     by_stop[(trip_id, stop_id)] = entry
 
@@ -74,8 +74,8 @@ def compute_stop_delay_sec(
     if planned is None:
         return None
 
-    if departure_time and planned.departure_hms:
+    if departure_time is not None and planned.departure_hms:
         return int(departure_time) - gtfs_time_to_epoch(start_date, planned.departure_hms)
-    if arrival_time and planned.arrival_hms:
+    if arrival_time is not None and planned.arrival_hms:
         return int(arrival_time) - gtfs_time_to_epoch(start_date, planned.arrival_hms)
     return None

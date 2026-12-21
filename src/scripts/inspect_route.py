@@ -3,6 +3,7 @@ import csv
 import io
 import sqlite3
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
 
 import requests
@@ -11,6 +12,12 @@ from google.transit import gtfs_realtime_pb2
 from src.config import DEFAULT_DB_PATH, DEFAULT_ZIP_PATH, load_config
 
 TRIP_UPDATES_URL = "https://go.bkk.hu/api/query/v1/ws/gtfs-rt/full/TripUpdates.pb"
+
+
+@dataclass(frozen=True)
+class LiveTripMeta:
+    plate: str
+    updated_at: int
 
 
 def load_trip_meta(zip_path: Path, target_route_ids: set[str]) -> dict[str, tuple[str, str]]:
@@ -42,7 +49,7 @@ def resolve_route_ids(zip_path: Path, query: str) -> set[str]:
     return matched
 
 
-def fetch_license_plates(target_trip_ids: set[str], zip_path: Path) -> dict[str, str]:
+def fetch_live_trip_meta(target_trip_ids: set[str], zip_path: Path) -> dict[str, LiveTripMeta]:
     if not target_trip_ids:
         return {}
     try:
@@ -56,10 +63,10 @@ def fetch_license_plates(target_trip_ids: set[str], zip_path: Path) -> dict[str,
         feed = gtfs_realtime_pb2.FeedMessage()
         feed.ParseFromString(resp.content)
     except Exception as exc:
-        print(f"Figyelmeztetés: rendszámok nem tölthetők be a feedből ({exc}).")
+        print(f"Figyelmeztetés: élő feed nem tölthető be ({exc}).")
         return {}
 
-    plates: dict[str, str] = {}
+    result: dict[str, LiveTripMeta] = {}
     for entity in feed.entity:
         if not entity.HasField("trip_update"):
             continue
@@ -67,10 +74,53 @@ def fetch_license_plates(target_trip_ids: set[str], zip_path: Path) -> dict[str,
         trip_id = tu.trip.trip_id
         if trip_id not in target_trip_ids:
             continue
+
         plate = (tu.vehicle.license_plate or "").strip()
-        if plate:
-            plates[trip_id] = plate
-    return plates
+        if not plate:
+            continue
+
+        ts = int(tu.timestamp or 0)
+        if ts == 0:
+            for stu in tu.stop_time_update:
+                arr = int(stu.arrival.time or 0)
+                dep = int(stu.departure.time or 0)
+                ts = max(ts, arr, dep)
+
+        prev = result.get(trip_id)
+        if prev is None or ts >= prev.updated_at:
+            result[trip_id] = LiveTripMeta(plate=plate, updated_at=ts)
+
+    return result
+
+
+def dedupe_by_latest_plate(
+    rows: list[tuple[str, str, int]],
+    live_meta: dict[str, LiveTripMeta],
+) -> tuple[list[tuple[str, str, int]], int]:
+    """Rendszámonként csak a legfrissebb trip_id-t tartja meg; a '-' rendszámúakat érintetlenül hagyja."""
+    best_idx_by_plate: dict[str, tuple[int, LiveTripMeta]] = {}
+    dropped_indices: set[int] = set()
+
+    for idx, (trip_id, _, _) in enumerate(rows):
+        meta = live_meta.get(trip_id)
+        if not meta or not meta.plate:
+            continue
+
+        existing = best_idx_by_plate.get(meta.plate)
+        if existing is None:
+            best_idx_by_plate[meta.plate] = (idx, meta)
+            continue
+
+        prev_idx, prev_meta = existing
+        # Frissebb timestamp nyer; holtversenyben a későbbi/nagyobb időbélyegű marad.
+        if meta.updated_at >= prev_meta.updated_at:
+            dropped_indices.add(prev_idx)
+            best_idx_by_plate[meta.plate] = (idx, meta)
+        else:
+            dropped_indices.add(idx)
+
+    filtered = [row for idx, row in enumerate(rows) if idx not in dropped_indices]
+    return filtered, len(dropped_indices)
 
 
 def main() -> None:
@@ -80,6 +130,11 @@ def main() -> None:
     parser.add_argument("--db", type=Path, default=DEFAULT_DB_PATH)
     parser.add_argument("--zip", dest="zip_path", type=Path, default=DEFAULT_ZIP_PATH)
     parser.add_argument("--no-live", action="store_true", help="Skip TripUpdates.pb lookup for license plates.")
+    parser.add_argument(
+        "--dedupe-plate",
+        action="store_true",
+        help="Keep only the most recent trip per license plate using live TripUpdates.pb timestamps.",
+    )
     args = parser.parse_args()
 
     conn = sqlite3.connect(args.db)
@@ -106,17 +161,26 @@ def main() -> None:
     finally:
         conn.close()
 
-    print(f"observed_at_utc={ts} | route_id={args.route_id} | trips={len(rows)}")
     if not rows:
+        print(f"observed_at_utc={ts} | route_id={args.route_id} | trips=0")
         return
 
     meta = load_trip_meta(args.zip_path, set(route_ids)) if args.zip_path.exists() else {}
     trip_ids = {trip_id for trip_id, _, _ in rows}
-    plates = {} if args.no_live else fetch_license_plates(trip_ids, args.zip_path)
+    live_meta = {} if args.no_live else fetch_live_trip_meta(trip_ids, args.zip_path)
 
-    for trip_id, route_id, delay_sec in rows:
+    deduped_count = 0
+    display_rows = rows
+    if args.dedupe_plate and live_meta:
+        display_rows, deduped_count = dedupe_by_latest_plate(rows, live_meta)
+
+    suffix = f" (deduped_plates={deduped_count})" if args.dedupe_plate else ""
+    print(f"observed_at_utc={ts} | route_id={args.route_id} | trips={len(display_rows)}{suffix}")
+
+    for trip_id, route_id, delay_sec in display_rows:
         headsign, direction = meta.get(trip_id, ("?", "?"))
-        plate = plates.get(trip_id, "-")
+        live = live_meta.get(trip_id)
+        plate = live.plate if live else "-"
         print(
             f"  {delay_sec:6d}s  plate={plate:<8s}  dir={direction}  "
             f"headsign={headsign!r}  trip_id={trip_id}  route_id={route_id}"
