@@ -13,6 +13,7 @@ BKK's `TripUpdates.pb` feed generally leaves the `delay` field empty and provide
 
 ## Project Structure
 
+- `assets/inspect-route-100e.jpg` — example CLI output screenshot for `inspect_route.py`.
 - `src/config.py` — `.env` loading, `BKK_API_KEY` validation, and default paths (`data/budapest_gtfs.zip`, `data/tracker.sqlite`).
 - `src/rt_client.py` — GTFS-RT fetching, protobuf parsing, and the `TripDelay` model.
 - `src/schedule_join.py` — filtered `stop_times.txt` loading from ZIP, first-departure helpers, and delay calculation.
@@ -99,6 +100,10 @@ Because of archive size and periodic updates, the static GTFS bundle and local d
 
     # Run unit tests
     python -m pytest -q
+
+## Example Output
+
+![Example inspect_route output for 100E](assets/inspect-route-100e.jpg)
 
 ## Notes
 
