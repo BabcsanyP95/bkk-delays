@@ -97,3 +97,12 @@ A `data/tracker.sqlite` fájlt az első mentéskor automatikusan létrehozza a p
 ## Adatforrás és licenc
 
 A valós idejű és statikus menetrendi adatok forrása a **BKK OpenData** (Budapesti Közlekedési Központ), **Creative Commons Attribution 4.0 International (CC BY 4.0)** licenc alatt. A származtatott adatok, riportok vagy publikált elemzések esetén a forrás megjelölése kötelező.
+
+## Adatminőség és ismert korlátok
+
+A `delay_snapshots` tábla a GTFS-RT `TripUpdates.pb` feed (`arrival.time` / `departure.time`) és a statikus GTFS `stop_times.txt` összevetéséből számol `trip_id` szinten, nyers (utólag nem kozmetikázott) formában. Emiatt az aggregált riportok értelmezésénél az alábbi sajátosságokkal érdemes számolni:
+
+* **Fordulós / átfedő `trip_id`-k járműszinten:** Egy fizikai kocsi (`vehicle.license_plate`) egy pillanatképen több `trip_id`-hez is megjelenhet (pl. le nem zárt/fordulóban lévő előző menet és az aktuális irány), így mindkettő bekerül a `delay_snapshots` táblába.
+* **Kiugró predikciók és kis mintaszám (`n`):** A `TripUpdates.pb` nem mindig tartalmaz külön `delay` mezőt, és előfordulhatnak 20–60 perces becslési/forgalomirányítási anomáliák (akár „on time”-nak látszó vonalak mellett is). Kis `n` mellett az `AVG(delay_sec)` erősen torzulhat.
+* **Élő rendszám-illesztés a diagnosztikában:** A `src/scripts/inspect_route.py` a rendszámot az aktuális `TripUpdates.pb` feedből húzza be `trip_id` alapján, ezért régebbi `--ts` pillanatképeknél vagy inaktív meneteknél `-` jelenhet meg.
+* **Ajánlott ellenőrzés:** Kiugró vonalátlagoknál érdemes az `n`, a `min`/`max` és a medián mellett a `src/scripts/inspect_route.py` kimenetét is megnézni, mielőtt a `schedule_join.py` szűréséhez nyúlnál.
