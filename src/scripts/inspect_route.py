@@ -4,12 +4,14 @@ import io
 import sqlite3
 import zipfile
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import requests
 from google.transit import gtfs_realtime_pb2
 
 from src.config import DEFAULT_DB_PATH, DEFAULT_ZIP_PATH, load_config
+from src.schedule_join import BUDAPEST_TZ, load_trip_first_departures
 
 TRIP_UPDATES_URL = "https://go.bkk.hu/api/query/v1/ws/gtfs-rt/full/TripUpdates.pb"
 
@@ -97,7 +99,6 @@ def dedupe_by_latest_plate(
     rows: list[tuple[str, str, int]],
     live_meta: dict[str, LiveTripMeta],
 ) -> tuple[list[tuple[str, str, int]], int]:
-    """Rendszámonként csak a legfrissebb trip_id-t tartja meg; a '-' rendszámúakat érintetlenül hagyja."""
     best_idx_by_plate: dict[str, tuple[int, LiveTripMeta]] = {}
     dropped_indices: set[int] = set()
 
@@ -112,7 +113,6 @@ def dedupe_by_latest_plate(
             continue
 
         prev_idx, prev_meta = existing
-        # Frissebb timestamp nyer; holtversenyben a későbbi/nagyobb időbélyegű marad.
         if meta.updated_at >= prev_meta.updated_at:
             dropped_indices.add(prev_idx)
             best_idx_by_plate[meta.plate] = (idx, meta)
@@ -121,6 +121,23 @@ def dedupe_by_latest_plate(
 
     filtered = [row for idx, row in enumerate(rows) if idx not in dropped_indices]
     return filtered, len(dropped_indices)
+
+
+def is_not_started(trip_id: str, observed_at_utc: int, first_sec_by_trip: dict[str, int]) -> bool:
+    first_sec = first_sec_by_trip.get(trip_id)
+    if first_sec is None:
+        return False
+
+    obs_dt = datetime.fromtimestamp(observed_at_utc, BUDAPEST_TZ)
+    midnight = obs_dt.replace(hour=0, minute=0, second=0, microsecond=0)
+    planned_epoch = int((midnight + timedelta(seconds=first_sec)).timestamp())
+
+    # Éjfél körüli meneteknél (pl. 00:10-kor megfigyelt, előző napi 24:xx-es járat) ne dobjuk ki tévesen.
+    if planned_epoch - observed_at_utc > 12 * 3600:
+        prev_midnight = midnight - timedelta(days=1)
+        planned_epoch = int((prev_midnight + timedelta(seconds=first_sec)).timestamp())
+
+    return planned_epoch > observed_at_utc
 
 
 def main() -> None:
@@ -134,6 +151,11 @@ def main() -> None:
         "--dedupe-plate",
         action="store_true",
         help="Keep only the most recent trip per license plate using live TripUpdates.pb timestamps.",
+    )
+    parser.add_argument(
+        "--exclude-not-started",
+        action="store_true",
+        help="Exclude trips whose scheduled first departure is after observed_at_utc.",
     )
     args = parser.parse_args()
 
@@ -167,14 +189,33 @@ def main() -> None:
 
     meta = load_trip_meta(args.zip_path, set(route_ids)) if args.zip_path.exists() else {}
     trip_ids = {trip_id for trip_id, _, _ in rows}
-    live_meta = {} if args.no_live else fetch_live_trip_meta(trip_ids, args.zip_path)
+
+    not_started_count = 0
+    working_rows = rows
+    if args.exclude_not_started and args.zip_path.exists():
+        first_sec_by_trip = load_trip_first_departures(args.zip_path, trip_ids)
+        working_rows = []
+        for row in rows:
+            if is_not_started(row[0], ts, first_sec_by_trip):
+                not_started_count += 1
+            else:
+                working_rows.append(row)
+
+    working_trip_ids = {trip_id for trip_id, _, _ in working_rows}
+    live_meta = {} if args.no_live else fetch_live_trip_meta(working_trip_ids, args.zip_path)
 
     deduped_count = 0
-    display_rows = rows
+    display_rows = working_rows
     if args.dedupe_plate and live_meta:
-        display_rows, deduped_count = dedupe_by_latest_plate(rows, live_meta)
+        display_rows, deduped_count = dedupe_by_latest_plate(working_rows, live_meta)
 
-    suffix = f" (deduped_plates={deduped_count})" if args.dedupe_plate else ""
+    extra_parts: list[str] = []
+    if args.exclude_not_started:
+        extra_parts.append(f"excluded_not_started={not_started_count}")
+    if args.dedupe_plate:
+        extra_parts.append(f"deduped_plates={deduped_count}")
+    suffix = f" ({', '.join(extra_parts)})" if extra_parts else ""
+
     print(f"observed_at_utc={ts} | route_id={args.route_id} | trips={len(display_rows)}{suffix}")
 
     for trip_id, route_id, delay_sec in display_rows:

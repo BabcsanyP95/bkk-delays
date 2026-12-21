@@ -15,6 +15,11 @@ class PlannedStopTime:
     departure_hms: str | None
 
 
+def gtfs_hms_to_seconds(hms: str) -> int:
+    hours, minutes, seconds = map(int, hms.strip().split(":"))
+    return hours * 3600 + minutes * 60 + seconds
+
+
 def gtfs_time_to_epoch(start_date: str, hms: str) -> int:
     hours, minutes, seconds = map(int, hms.strip().split(":"))
     midnight = datetime.strptime(start_date.strip(), "%Y%m%d").replace(tzinfo=BUDAPEST_TZ)
@@ -53,6 +58,39 @@ def load_planned_stop_times(
                     by_stop[(trip_id, stop_id)] = entry
 
     return by_seq, by_stop
+
+
+def load_trip_first_departures(
+    zip_path: Path,
+    needed_trip_ids: set[str],
+) -> dict[str, int]:
+    """Visszaadja a trip_id -> legkorábbi tervezett indulás (másodperc a nap kezdetétől) térképet."""
+    first_sec: dict[str, int] = {}
+    if not needed_trip_ids or not zip_path.exists():
+        return first_sec
+
+    with zipfile.ZipFile(zip_path) as zf:
+        with zf.open("stop_times.txt") as raw:
+            reader = csv.DictReader(io.TextIOWrapper(raw, encoding="utf-8-sig", newline=""))
+            for row in reader:
+                trip_id = (row.get("trip_id") or "").strip()
+                if trip_id not in needed_trip_ids:
+                    continue
+
+                hms = (row.get("departure_time") or row.get("arrival_time") or "").strip()
+                if not hms:
+                    continue
+
+                try:
+                    sec = gtfs_hms_to_seconds(hms)
+                except ValueError:
+                    continue
+
+                prev = first_sec.get(trip_id)
+                if prev is None or sec < prev:
+                    first_sec[trip_id] = sec
+
+    return first_sec
 
 
 def compute_stop_delay_sec(
