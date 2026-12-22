@@ -20,9 +20,12 @@ def gtfs_hms_to_seconds(hms: str) -> int:
     return hours * 3600 + minutes * 60 + seconds
 
 
-def gtfs_time_to_epoch(start_date: str, hms: str) -> int:
-    hours, minutes, seconds = map(int, hms.strip().split(":"))
-    midnight = datetime.strptime(start_date.strip(), "%Y%m%d").replace(tzinfo=BUDAPEST_TZ)
+def gtfs_time_to_epoch(start_date: str, hms: str) -> int | None:
+    try:
+        hours, minutes, seconds = map(int, hms.strip().split(":"))
+        midnight = datetime.strptime(start_date.strip(), "%Y%m%d").replace(tzinfo=BUDAPEST_TZ)
+    except ValueError:
+        return None
     planned_dt = midnight + timedelta(hours=hours, minutes=minutes, seconds=seconds)
     return int(planned_dt.timestamp())
 
