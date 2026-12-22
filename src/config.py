@@ -33,5 +33,5 @@ def load_config(
     load_env_file(env_path)
     api_key = os.environ.get("BKK_API_KEY", "").strip()
     if not api_key:
-        raise SystemExit("Hiányzik a BKK_API_KEY a .env fájlból vagy a környezeti változókból.")
+        raise SystemExit("Missing BKK_API_KEY in .env or environment variables.")
     return Config(api_key=api_key, zip_path=zip_path, db_path=db_path)
