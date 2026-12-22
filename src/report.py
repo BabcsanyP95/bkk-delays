@@ -1,19 +1,17 @@
 import sqlite3
 from pathlib import Path
 
-from src.config import DEFAULT_ZIP_PATH
+from src.config import DEFAULT_DB_PATH, DEFAULT_ZIP_PATH
 from src.rt_client import load_trip_to_route
 
-DB_PATH = Path("data/tracker.sqlite")
 
-
-def main() -> None:
-    if not DB_PATH.exists():
-        raise SystemExit("Még nincs data/tracker.sqlite — futtasd előbb a record_once-t.")
+def main(db_path: Path = DEFAULT_DB_PATH) -> None:
+    if not db_path.exists():
+        raise SystemExit(f"Missing {db_path} — run `python -m src.ingest` first.")
 
     _, routes = load_trip_to_route(DEFAULT_ZIP_PATH)
 
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(db_path)
     try:
         total_rows, snapshots, latest_ts = conn.execute(
             """
@@ -23,7 +21,7 @@ def main() -> None:
         ).fetchone()
 
         if not latest_ts:
-            print("Az adatbázis üres.")
+            print("Database is empty.")
             return
 
         rows = conn.execute(
