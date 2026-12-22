@@ -18,7 +18,7 @@ class StepLogger:
         self.step_start = now
         print(f"[{since_start:5.1f}s | +{since_step:4.1f}s] {message}", file=sys.stderr, flush=True)
 
-    def done(self, message: str = "Kész") -> None:
+    def done(self, message: str = "Done") -> None:
         if not self.enabled:
             return
         total = time.perf_counter() - self.start_time
