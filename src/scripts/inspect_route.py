@@ -65,7 +65,7 @@ def fetch_live_trip_meta(target_trip_ids: set[str], zip_path: Path) -> dict[str,
         feed = gtfs_realtime_pb2.FeedMessage()
         feed.ParseFromString(resp.content)
     except Exception as exc:
-        print(f"Figyelmeztetés: élő feed nem tölthető be ({exc}).")
+        print(f"Warning: could not fetch live feed ({exc}).")
         return {}
 
     result: dict[str, LiveTripMeta] = {}
@@ -166,7 +166,7 @@ def main() -> None:
             row = conn.execute("SELECT MAX(observed_at_utc) FROM delay_snapshots").fetchone()
             ts = row[0] if row else None
         if ts is None:
-            print("Nincs adat a delay_snapshots táblában.")
+            print("No rows in delay_snapshots table.")
             return
 
         route_ids = sorted(resolve_route_ids(args.zip_path, args.route_id))
